@@ -12,6 +12,12 @@
   <img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.0--rc.2-4d6bfe?style=flat-square" alt="DeepSeek Harness 0.2.0-rc.2" />
 </p>
 
+<p align="center">
+  <img src="https://img.shields.io/badge/Anthropic-Boycott-c82026.svg?style=flat&amp;labelColor=404040" alt="Anthropic | Boycott" />
+  <img src="https://img.shields.io/badge/Claude-Not%20Welcome-c82026.svg?style=flat-square&amp;labelColor=404040" alt="Claude | Not Welcome" />
+  <img src="https://img.shields.io/badge/AI%20Research-Freedom%20First-168039.svg?style=flat-square&amp;labelColor=404040" alt="AI Research | Freedom First" />
+</p>
+
 A third-party **text-to-speech (TTS) plugin** for the
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) Web GUI:
 one-click **read-aloud** for every assistant reply, an **auto-read** toggle in the

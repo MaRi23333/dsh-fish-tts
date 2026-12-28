@@ -15,9 +15,10 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { apply } from '../src/index.ts'
+import type { ServerResponse } from 'node:http'
+import { apply, guardOwner } from '../src/index.ts'
 import type { Context } from '@deepseek-ai/cordis'
-import { makeCtx, makeWeb, dispatch, jsonBody } from './helpers.ts'
+import { makeCtx, makeWeb, makeRes, dispatch, jsonBody } from './helpers.ts'
 import { isolateEnvironment, installFailClosedNetwork } from './env-isolation.ts'
 
 // Isolation must run before any plugin code is imported/executed.
@@ -75,6 +76,140 @@ test('non-loopback peers are rejected on every route with 403', async () => {
     assert.equal(res.status, 403, `route ${path} must reject non-loopback peers`)
     assert.equal(jsonBody(res).error, 'non-loopback-forbidden', `route ${path}`)
   }
+})
+
+test('all four routes explicitly declare auth: required', () => {
+  const web = mount({ stateDir: freshStateDir() })
+  const paths = [
+    '/fish-tts/synthesize',
+    '/fish-tts/status',
+    '/fish-tts/config',
+    '/fish-tts/models',
+  ]
+  assert.deepEqual([...web.routes.keys()].sort(), [...paths].sort())
+  for (const path of paths) {
+    assert.equal(web.routes.get(path)?.auth, 'required', `route ${path} must declare auth: required`)
+  }
+})
+
+test('guardOwner allows undefined and owner peers, fails closed otherwise', () => {
+  const cases: Array<{ peer: unknown; allowed: boolean }> = [
+    { peer: undefined, allowed: true },
+    { peer: { principal: { kind: 'owner' } }, allowed: true },
+    { peer: { principal: { kind: 'share-viewer' } }, allowed: false },
+    { peer: { principal: { kind: 'guest' } }, allowed: false },
+    { peer: { principal: { kind: 'OWNER' } }, allowed: false },
+    { peer: { principal: {} }, allowed: false },
+    { peer: { principal: null }, allowed: false },
+    { peer: { principal: [] }, allowed: false },
+    { peer: { principal: 'owner' }, allowed: false },
+    { peer: [], allowed: false },
+    { peer: null, allowed: false },
+    { peer: {}, allowed: false },
+    { peer: 'owner', allowed: false },
+  ]
+  for (const { peer, allowed } of cases) {
+    const res = makeRes()
+    assert.equal(guardOwner(peer, res as unknown as ServerResponse), allowed, `peer ${JSON.stringify(peer)}`)
+    if (allowed) {
+      assert.equal(res.body, '', 'allowed peers must not write a response')
+    } else {
+      assert.equal(res.status, 403)
+      assert.deepEqual(jsonBody(res), { ok: false, error: 'forbidden', message: 'owner access required' })
+    }
+  }
+})
+
+test('non-owner peers receive 403 forbidden on every route: no leak, no mutation, no synthesis', async () => {
+  const peers: unknown[] = [
+    { principal: { kind: 'share-viewer' } },
+    { principal: { kind: 'guest' } },
+    { principal: null },
+    null,
+    {},
+  ]
+  const requests: Array<{ path: string; opts: Record<string, unknown> }> = [
+    {
+      path: '/fish-tts/synthesize',
+      opts: { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"text":"hello owner only"}' },
+    },
+    { path: '/fish-tts/status', opts: {} },
+    { path: '/fish-tts/config', opts: { method: 'GET' } },
+    {
+      path: '/fish-tts/config',
+      opts: {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ voice: FAKE_VOICE, apiKey: FAKE_KEY, model: 'evil-model', proxy: 'http://evil.example' }),
+      },
+    },
+    { path: '/fish-tts/models', opts: {} },
+  ]
+  for (const peer of peers) {
+    const dir = freshStateDir()
+    try {
+      const web = mount({ stateDir: dir })
+      const before = readFileSync(join(dir, 'settings.json'), 'utf8')
+      for (const { path, opts } of requests) {
+        const label = `${path} ${(opts as { method?: string }).method ?? 'GET'} peer=${JSON.stringify(peer)}`
+        const res = await dispatch(web, path, opts as never, peer)
+        assert.equal(res.status, 403, label)
+        const payload = jsonBody(res)
+        assert.deepEqual(payload, { ok: false, error: 'forbidden', message: 'owner access required' }, label)
+        const serialized = JSON.stringify(payload)
+        assert.ok(!serialized.includes(FAKE_VOICE), `${label}: must not expose configured voice`)
+        assert.ok(!serialized.includes(FAKE_KEY), `${label}: must not expose API key material`)
+        assert.ok(!serialized.includes('s2.1'), `${label}: must not expose model settings`)
+      }
+      const after = readFileSync(join(dir, 'settings.json'), 'utf8')
+      assert.equal(after, before, 'non-owner requests must not mutate settings.json')
+      assert.deepEqual(JSON.parse(after), JSON.parse(before))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('owner peer passes guards and behaves identically to peer-less legacy hosts', async () => {
+  const owner = { principal: { kind: 'owner' } }
+  const snapshots: unknown[] = []
+  for (const peer of [undefined, owner]) {
+    const dir = freshStateDir()
+    try {
+      const web = mount({ stateDir: dir })
+      const status = await dispatch(web, '/fish-tts/status', {}, peer)
+      const config = await dispatch(web, '/fish-tts/config', {}, peer)
+      const models = await dispatch(web, '/fish-tts/models', {}, peer)
+      const put = await dispatch(web, '/fish-tts/config', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ voice: FAKE_VOICE }),
+      }, peer)
+      const synth = await dispatch(web, '/fish-tts/synthesize', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"text":"hello"}',
+      }, peer)
+      assert.equal(status.status, 200)
+      assert.equal(config.status, 200)
+      assert.equal(models.status, 200)
+      assert.equal(put.status, 200)
+      assert.equal(jsonBody(put).voice, FAKE_VOICE)
+      assert.equal(synth.status, 500)
+      assert.equal(jsonBody(synth).error, 'no-api-key')
+      snapshots.push({
+        status: jsonBody(status),
+        config: jsonBody(config),
+        models: jsonBody(models),
+        put: jsonBody(put),
+        synthStatus: synth.status,
+        synthBody: jsonBody(synth),
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  assert.deepEqual(snapshots[1], snapshots[0])
 })
 
 test('IPv6 loopback peers pass the guard and reach the business layer', async () => {

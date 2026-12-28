@@ -12,7 +12,8 @@
  * Audio synthesis happens on the host through the plugin's own web routes;
  * the browser only fetches and plays the returned audio.
  */
-import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
+import type { Context } from '@deepseek-ai/cordis'
+import type { SlotCore, SlotMap } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MessageId } from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -28,9 +29,23 @@ import { registerSettingsNavIcon } from './nav-icon.ts'
 
 const NS = 'fish-tts'
 
+type SlotInjectionEffect = (() => void) | Iterable<() => void>
+
+// The slots service is provided by DSH's client runtime; declare the slice the
+// plugin consumes directly on Cordis Context so the client bundle has no
+// dependency on the old runtime client entry.
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    slots: {
+      register: SlotCore['register']
+      inject: (key: keyof SlotMap & string, callback: () => SlotInjectionEffect) => () => void
+    }
+  }
+}
+
 export const inject = ['slots', 'locale']
 
-export function apply(ctx: ClientContext): void {
+export function apply(ctx: Context): void {
   const player = new FishTtsPlayer()
   const loadTime = Date.now()
   // MessageId is branded; the set only ever holds ids read back from the owner.

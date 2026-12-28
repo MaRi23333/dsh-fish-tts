@@ -1,5 +1,16 @@
 # 更新记录 / Changelog
 
+## 0.3.5（2026-12-28）
+
+- 适配 DSH 0.4 的 `ChatSnapshot`：朗读与自动朗读改从 `assistant-step` / `turn-tail` 节点读取最终回复，忽略运行中的步骤和没有 `messageId` 的中断合成片段；继续兼容旧版 `legacy.nodes` 与直接节点数组快照，自动朗读的“最新回复”只认有可朗读文本的最终消息，末尾仅有工具调用的步骤不会抢占状态。
+- Adapt to the DSH 0.4 `ChatSnapshot`: read-aloud and auto-read now derive finalized replies from `assistant-step` / `turn-tail` nodes, ignoring running steps and interruption-frozen synthetic partials without a `messageId`; legacy `legacy.nodes` and direct node-array snapshots remain supported, and auto-read's "latest reply" only considers finalized messages with speakable text, so a trailing tool-call-only step cannot steal that state.
+- 加固 WebServer 路由授权：四条路由显式声明 `auth: 'required'`，宿主传入 peer 时仅允许 `principal.kind === 'owner'`；非所有者请求在方法检查、配置读写与语音合成之前统一返回 403 `forbidden`，未传 peer 的旧宿主保持兼容。设置页与朗读按钮对 `forbidden` 显示明确的中英文提示。
+- Harden WebServer route authorization: all four routes explicitly declare `auth: 'required'`; when the host supplies a peer, only `principal.kind === 'owner'` is accepted, and non-owner requests return 403 `forbidden` before method checks, settings reads/writes or voice synthesis, while pre-0.4 hosts that pass no peer remain supported. Settings and the read-aloud action show clear Chinese/English messages for `forbidden`.
+- 移除客户端对旧 runtime 客户端入口的引用，改用 Cordis `Context` 声明插槽服务；客户端依赖注入清单更新为 `ui-slots` / `locale` / `ui-conversation` / `ui-chat` / `ui-settings`。
+- Remove the client's reference to the old runtime client entry and declare the slots service on Cordis `Context` instead; the client dependency-injection list now names `ui-slots` / `locale` / `ui-conversation` / `ui-chat` / `ui-settings`.
+- 朗读按钮补充 `data-action-ongoing` 状态标记以配合 DSH 0.4 的助手操作栏插槽约定；对齐 `fish_tts_speak` 的超时说明与 `agent.session.id` 回退。工具名、描述、参数与输出结构保持不变，输入缓存零影响。
+- Add the `data-action-ongoing` state marker to the read-aloud button for the DSH 0.4 assistant-action slot contract; align `fish_tts_speak` timeout notes and the `agent.session.id` fallback. The tool name, description, parameters and output schema are unchanged, so input caching is unaffected.
+
 ## 0.3.4（2026-11-24）
 
 - 精简中英文首页的朗读说明。

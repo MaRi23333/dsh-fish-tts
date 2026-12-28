@@ -409,6 +409,41 @@ test('a claims hook that throws counts as not claimed; the next channel still ge
   rmSync(h.outDir, { recursive: true, force: true })
 })
 
+test('session id extraction prefers agent.session.id and falls back to agent.id', async () => {
+  const nested = makeHarness()
+  const direct = makeHarness()
+  const fallback = makeHarness()
+  const seenNested: string[] = []
+  const seenDirect: string[] = []
+  const seenFallback: string[] = []
+  nested.deliveries.register('qqbot', {
+    claims: (sessionId) => { seenNested.push(sessionId); return true },
+    deliver: async () => {},
+  })
+  direct.deliveries.register('qqbot', {
+    claims: (sessionId) => { seenDirect.push(sessionId); return true },
+    deliver: async () => {},
+  })
+  fallback.deliveries.register('qqbot', {
+    claims: (sessionId) => { seenFallback.push(sessionId); return true },
+    deliver: async () => {},
+  })
+  try {
+    await nested.tool.execute({ text: 'hello' }, { agent: { session: { id: 'nested-session' }, id: 'direct-session' } })
+    assert.deepEqual(seenNested, ['nested-session'], 'agent.session.id wins when present')
+
+    await direct.tool.execute({ text: 'hello' }, { agent: { id: 'direct-only' } })
+    assert.deepEqual(seenDirect, ['direct-only'], 'agent.id is used on DSH 0.4 agents without a nested session id')
+
+    await fallback.tool.execute({ text: 'hello' }, { agent: { session: { id: '' }, id: '' } })
+    assert.deepEqual(seenFallback, ['default'], 'neither id falls back to the shared default bucket')
+  } finally {
+    rmSync(nested.outDir, { recursive: true, force: true })
+    rmSync(direct.outDir, { recursive: true, force: true })
+    rmSync(fallback.outDir, { recursive: true, force: true })
+  }
+})
+
 test('tool name and registration-facing shape', () => {
   const h = makeHarness()
   assert.equal(h.tool.name, SPEAK_TOOL_NAME)

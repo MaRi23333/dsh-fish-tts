@@ -53,6 +53,15 @@ type ButtonVariant = 'primary' | 'danger' | 'default'
 
 const monoFont = 'Consolas, Menlo, Monaco, monospace'
 
+function localizedFailure(
+  t: FishTtsSettingsInjected['t'],
+  result: { error?: string; message?: string },
+  fallback: string,
+): string {
+  if (result.error === 'forbidden') return t('error.forbidden')
+  return result.message ?? result.error ?? fallback
+}
+
 const colors = {
   text: 'var(--dsw-alias-label-primary, inherit)',
   secondary: 'var(--dsw-alias-label-secondary, #64748b)',
@@ -224,7 +233,7 @@ export function FishTtsSettings(props: FishTtsSettingsProps): React.ReactElement
         const result = await config()
         if (cancelled || !alive.current) return
         if (!result.ok) {
-          setLoadError(result.message ?? result.error ?? t('settings.loadFailed'))
+          setLoadError(localizedFailure(t, result, t('settings.loadFailed')))
           return
         }
         persisted.current = result
@@ -291,7 +300,7 @@ export function FishTtsSettings(props: FishTtsSettingsProps): React.ReactElement
       const result = await saveConfig(patch)
       if (!alive.current) return null
       if (!result.ok) {
-        fail(result.message ?? result.error ?? t('settings.saveFailed'))
+        fail(localizedFailure(t, result, t('settings.saveFailed')))
         return null
       }
       persisted.current = result
@@ -472,7 +481,10 @@ export function FishTtsSettings(props: FishTtsSettingsProps): React.ReactElement
       // The player uses the saved host configuration. No draft is saved.
       await test()
     } catch (error) {
-      if (alive.current) setTestError(error instanceof Error ? error.message : t('settings.test.failed'))
+      if (alive.current) {
+        const code = error instanceof Error ? (error as Error & { code?: string }).code : undefined
+        setTestError(code === 'forbidden' ? t('error.forbidden') : error instanceof Error ? error.message : t('settings.test.failed'))
+      }
     } finally {
       testingLock.current = false
       if (alive.current) setTesting(false)

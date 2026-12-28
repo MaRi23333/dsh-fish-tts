@@ -179,6 +179,48 @@ export function cleanForTts(text: string, repl: TtsReplacements = REPL_EN): stri
     .trim()
 }
 
+interface ErrorFailure {
+  error: string
+  message?: string
+}
+
+/**
+ * Decode a non-2xx JSON error body (`{ error?, message? }`) when present.
+ * Non-JSON or malformed bodies fall back to `HTTP <status>` instead of
+ * throwing or leaking a parse error.
+ */
+async function readErrorFailure(response: Response): Promise<ErrorFailure> {
+  let error: string | undefined
+  let message: string | undefined
+  try {
+    const payload = await response.json() as unknown
+    if (payload !== null && typeof payload === 'object' && !Array.isArray(payload)) {
+      const record = payload as { error?: unknown; message?: unknown }
+      if (typeof record.error === 'string' && record.error !== '') error = record.error
+      if (typeof record.message === 'string' && record.message !== '') message = record.message
+    }
+  } catch {
+    // non-JSON error body
+  }
+  return { error: error ?? `HTTP ${response.status}`, ...(message !== undefined ? { message } : {}) }
+}
+
+function emptyConfigFailure(failure: ErrorFailure): TtsConfig {
+  return {
+    ok: false,
+    model: '',
+    voice: '',
+    format: 'wav',
+    proxy: '',
+    speak: DEFAULT_SPEAK,
+    keyConfigured: false,
+    hasStoredKey: false,
+    savedVoices: [],
+    error: failure.error,
+    ...(failure.message !== undefined ? { message: failure.message } : {}),
+  }
+}
+
 export class FishTtsPlayer {
   private current: HTMLAudioElement | null = null
   private currentUrl: string | null = null
@@ -317,7 +359,7 @@ export class FishTtsPlayer {
   async status(): Promise<TtsStatus> {
     try {
       const response = await fetch('/fish-tts/status', { cache: 'no-store' })
-      if (!response.ok) return { ok: false, error: `HTTP ${response.status}` }
+      if (!response.ok) return { ok: false, ...await readErrorFailure(response) }
       return await response.json() as TtsStatus
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : 'status fetch failed' }
@@ -328,7 +370,7 @@ export class FishTtsPlayer {
   async config(): Promise<TtsConfig> {
     try {
       const response = await fetch('/fish-tts/config', { cache: 'no-store' })
-      if (!response.ok) return { ok: false, model: '', voice: '', format: 'wav', proxy: '', speak: DEFAULT_SPEAK, keyConfigured: false, hasStoredKey: false, savedVoices: [], error: `HTTP ${response.status}` }
+      if (!response.ok) return emptyConfigFailure(await readErrorFailure(response))
       const payload = await response.json() as TtsConfig
       return { ...payload, speak: payload.speak ?? DEFAULT_SPEAK, savedVoices: payload.savedVoices ?? [] }
     } catch (error) {
@@ -353,8 +395,9 @@ export class FishTtsPlayer {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(patch),
       })
+      if (!response.ok) return emptyConfigFailure(await readErrorFailure(response))
       const payload = await response.json() as (TtsConfig & { message?: string })
-      if (!response.ok || payload.ok !== true) {
+      if (payload.ok !== true) {
         return { ok: false, model: '', voice: '', format: 'wav', proxy: '', speak: DEFAULT_SPEAK, keyConfigured: false, hasStoredKey: false, savedVoices: [], error: payload.message ?? payload.error ?? `HTTP ${response.status}` }
       }
       return { ...payload, speak: payload.speak ?? DEFAULT_SPEAK, savedVoices: payload.savedVoices ?? [] }

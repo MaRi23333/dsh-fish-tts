@@ -8,7 +8,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 export interface RouteSpec {
   kind: string
   path: string
-  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+  auth?: unknown
+  handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => void | Promise<void>
 }
 
 export interface MockWeb {
@@ -117,11 +118,12 @@ export async function dispatch(
   web: MockWeb,
   path: string,
   reqOptions: ReqOptions = {},
+  peer?: unknown,
 ): Promise<MockRes> {
   const spec = web.routes.get(path)
   if (spec === undefined) throw new Error(`route not mounted: ${path}`)
   const req = makeReq(reqOptions)
   const res = makeRes()
-  await spec.handler(req, res as ServerResponse)
+  await spec.handler(req, res as ServerResponse, peer)
   return res
 }

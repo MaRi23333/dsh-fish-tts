@@ -2,8 +2,8 @@
  * Build both halves of dsh-fish-tts:
  *  - node half:  src/index.ts            -> lib/index.js  (ESM, node)
  *  - client half: src/client/index.tsx   -> lib/client.js (CJS closure for window.__ModuleLoader__)
- * Externals mirror the loader module table (packages/client/web/src/platform.ts)
- * plus the documented runtime-store exemption.
+ * Externals mirror the loader module table (packages/client/web/src/platform.ts);
+ * the client bundle no longer needs a runtime-store exemption.
  */
 import { defineConfig } from 'tsdown'
 
@@ -14,8 +14,7 @@ const PLATFORM_MODULES = [
   '@deepseek-ai/dsh-client-schema-form',
 ] as const
 
-const RUNTIME_STORE_EXEMPTION = '@deepseek-ai/dsh-client-runtime/client'
-const CLIENT_EXTERNALS: readonly string[] = [...PLATFORM_MODULES, RUNTIME_STORE_EXEMPTION]
+const CLIENT_EXTERNALS: readonly string[] = [...PLATFORM_MODULES]
 
 export default defineConfig([
   {

@@ -11,6 +11,7 @@ export type FishTtsKey =
   | 'action.stop'
   | 'action.failed'
   | 'error.voiceRequired'
+  | 'error.forbidden'
   | 'input.toggle'
   | 'input.toggle.on'
   | 'input.toggle.off'
@@ -144,6 +145,7 @@ export const zh: Record<FishTtsKey, string> = {
   'action.stop': '停止',
   'action.failed': '语音合成失败',
   'error.voiceRequired': '请先在语音设置中填写并应用音色 ID',
+  'error.forbidden': '仅本机所有者可访问或修改语音设置',
   'input.toggle': '自动朗读新回复',
   'input.toggle.on': '自动朗读已开启，点击关闭',
   'input.toggle.off': '自动朗读已关闭，点击开启',
@@ -272,6 +274,7 @@ export const en: Record<FishTtsKey, string> = {
   'action.stop': 'Stop',
   'action.failed': 'Speech synthesis failed',
   'error.voiceRequired': 'Enter and apply a voice ID in the voice settings first',
+  'error.forbidden': 'Only the host owner can access or change voice settings',
   'input.toggle': 'Auto-read new replies',
   'input.toggle.on': 'Auto-read is on, click to turn off',
   'input.toggle.off': 'Auto-read is off, click to turn on',

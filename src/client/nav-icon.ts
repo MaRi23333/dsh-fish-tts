@@ -1,4 +1,4 @@
-import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
+import type { Context } from '@deepseek-ai/cordis'
 import { SpeakerIcon } from './icons.tsx'
 
 // Backport the DSH 0.2.2 contract to the older development-only slot types.
@@ -13,7 +13,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
-export function registerSettingsNavIcon(ctx: Pick<ClientContext, 'slots'>): void {
+export function registerSettingsNavIcon(ctx: Pick<Context, 'slots'>): void {
   ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
     name: 'settings.section.icon',
     id: 'fish-tts',

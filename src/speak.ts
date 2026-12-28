@@ -37,14 +37,21 @@ export const SPEAK_MIME: Record<string, string> = {
   opus: 'audio/ogg',
 }
 
-/** Tool-level timeout: 15 s synthesis budget + 20 s delivery ceiling + slack.
- * The harness does not enforce this, so it stays an honest worst-case figure. */
+/** Tool-level timeout advertised to DSH 0.4 as `timeoutMs`: 15 s synthesis
+ * budget + 20 s delivery ceiling + slack. DSH 0.4's cooperative timeout policy
+ * (@deepseek-ai/dsh-tool-call-timeout-policy) aborts `exec.signal` at this
+ * budget when active; the tool still enforces its own 15 s synthesis budget
+ * and 20 s delivery ceiling for hosts without that policy or channels that
+ * ignore `signal`. */
 export const SPEAK_TIMEOUT_MS = 40_000
 /** Total budget for one tool-path synthesis across all proxy attempts. */
 export const SPEAK_SYNTH_TIMEOUT_MS = 15_000
 /** Hard ceiling for one delivery attempt; a hung channel must not pin the
- * exclusive tool pipeline (the harness does not enforce timeoutMs itself).
- * 20 s per the first channel's feedback: slow uploads hit the old 10 s. */
+ * exclusive tool pipeline. DSH 0.4's cooperative timeout policy aborts
+ * `exec.signal` at `timeoutMs` when active, but a channel may ignore the
+ * signal, so the tool keeps this own ceiling for hosts without the policy or
+ * signal-ignoring channels. 20 s per the first channel's feedback: slow
+ * uploads hit the old 10 s. */
 export const SPEAK_DELIVER_TIMEOUT_MS = 20_000
 /** Generated voice files older than this are deleted opportunistically. */
 export const SPEAK_FILE_TTL_MS = 24 * 60 * 60 * 1000
@@ -563,8 +570,14 @@ export function createSpeakTool(deps: SpeakToolDeps): Record<string, unknown> {
       const mime = SPEAK_MIME[format] ?? 'audio/mpeg'
 
       // Session key: harness session id when available, one shared bucket otherwise.
+      // On DSH 0.4 Agent, both agent.session.id and agent.id are the SessionId;
+      // prefer the nested session id and fall back to the direct agent id.
       const agent = exec.agent
-      const sessionId = (agent as { session?: { id?: unknown } } | null | undefined)?.session?.id
+      const agentRecord = agent as { session?: { id?: unknown } | null; id?: unknown } | null | undefined
+      const nestedSessionId = agentRecord?.session?.id
+      const sessionId = typeof nestedSessionId === 'string' && nestedSessionId !== ''
+        ? nestedSessionId
+        : agentRecord?.id
       const sessionKey = typeof sessionId === 'string' && sessionId !== '' ? sessionId : 'default'
 
       // Claim the send slot BEFORE synthesizing so the seconds-long synthesis
@@ -622,7 +635,9 @@ export function createSpeakTool(deps: SpeakToolDeps): Record<string, unknown> {
         let deliveryTimer: ReturnType<typeof setTimeout> | undefined
         try {
           // Hard ceiling: a channel that never settles must not pin the
-          // exclusive tool pipeline (the harness does not enforce timeoutMs).
+          // exclusive tool pipeline. DSH 0.4 aborts exec.signal cooperatively
+          // at timeoutMs when its timeout policy is active, but a channel may
+          // ignore the signal, so this own ceiling stays in force.
           const deliverCeiling = deps.deliverTimeoutMs ?? SPEAK_DELIVER_TIMEOUT_MS
           await Promise.race([
             claimed.delivery.deliver({ audioPath, mime, text, sessionId: sessionKey, agent, signal: exec.signal }),

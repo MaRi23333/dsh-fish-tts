@@ -1,11 +1,10 @@
 /**
  * Per-message "朗读" entry in the assistant-message action strip.
  * Owner supplies the finalized messageId; the chat session kit supplies
- * useChat, through which the message text and the "latest message" bit are
- * derived from the live ChatSnapshot (legacy nodes projection keeps the
- * pre-0.1.2 ConversationSnapshot field semantics for text/order/timing).
- * Selectors return primitives only (string/boolean/number) because uSES
- * requires value-stable selections.
+ * useChat, through which message text, "latest message" and timing are
+ * derived from the live ChatSnapshot via the pure DSH 0.4/legacy selectors in
+ * chatSnapshot.ts. Selectors return primitives only (string/boolean/number)
+ * because uSES requires value-stable selections.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { MessageId } from '@deepseek-ai/dsh-client-connection/client'
@@ -13,6 +12,7 @@ import type { PropsLocale, PropsRuntime, InjectFace } from '@deepseek-ai/dsh-cli
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { SpeakerIcon } from './icons.tsx'
+import { selectAssistantIsLatest, selectAssistantText, selectAssistantTime } from './chatSnapshot.ts'
 import type { FishTtsKey } from './locales.ts'
 
 export interface FishTtsActionInjected {
@@ -37,68 +37,18 @@ export type FishTtsActionProps =
   & InjectFace<FishTtsActionInjected>
   & PropsLocale<'fish-tts'>
 
-/** Legacy node shape as projected on the conversation snapshot. */
-interface AssistantLike {
-  kind?: string
-  messageId?: MessageId
-  turn?: number
-  step?: number
-  seq?: number
-  time?: number
-  blocks?: readonly { kind?: string; text?: string }[]
-}
-
-/** Text of the finalized assistant message addressed by the owner. */
-function selectText(snapshot: { nodes: readonly unknown[] }, messageId: MessageId): string {
-  for (const raw of snapshot.nodes) {
-    const node = raw as AssistantLike
-    if (node.kind !== 'assistant' || node.messageId !== messageId) continue
-    return (node.blocks ?? [])
-      .filter(block => block.kind === 'text' && typeof block.text === 'string')
-      .map(block => (block as { text: string }).text)
-      .join('\n')
-  }
-  return ''
-}
-
-/** Whether the addressed message is the latest finalized assistant message. */
-function selectIsLatest(snapshot: { nodes: readonly unknown[] }, messageId: MessageId): boolean {
-  let latest: { turn: number; step: number; seq: number; messageId: MessageId | undefined } | null = null
-  for (const raw of snapshot.nodes) {
-    const node = raw as AssistantLike
-    if (node.kind !== 'assistant' || node.messageId === undefined) continue
-    const order = { turn: node.turn ?? 0, step: node.step ?? 0, seq: node.seq ?? 0 }
-    const better = latest === null
-      || order.turn > latest.turn
-      || (order.turn === latest.turn && order.step > latest.step)
-      || (order.turn === latest.turn && order.step === latest.step && order.seq > latest.seq)
-    if (better) latest = { ...order, messageId: node.messageId }
-  }
-  return latest !== null && latest.messageId === messageId
-}
-
-/** Finalized timestamp of the addressed message (0 when not found). */
-function selectTime(snapshot: { nodes: readonly unknown[] }, messageId: MessageId): number {
-  for (const raw of snapshot.nodes) {
-    const node = raw as AssistantLike
-    if (node.kind === 'assistant' && node.messageId === messageId) return node.time ?? 0
-  }
-  return 0
-}
-
 export function FishTtsActions(props: FishTtsActionProps): React.ReactElement | null {
   const { messageId, useChat, play, stop, playingFor, pendingFor, subscribePlayer, autoPlayEnabled, loadTime, played, t } = props
-  // The chat session kit injects useChat (SnapshotSelectorHook<ChatSnapshot>);
-  // its legacy projection keeps the pre-0.1.2 ConversationSnapshot.node shape,
-  // so the text/order/timing selectors below stay unchanged. Every selector
-  // returns a primitive for uSES value-stable selection.
-  const text = useChat(s => selectText({ nodes: s.legacy.nodes }, messageId))
-  const isLatest = useChat(s => selectIsLatest({ nodes: s.legacy.nodes }, messageId))
-  const time = useChat(s => selectTime({ nodes: s.legacy.nodes }, messageId))
+  // The chat session kit injects useChat (SnapshotSelectorHook<ChatSnapshot>).
+  // Every selector returns a primitive for uSES value-stable selection and
+  // reads both DSH 0.4 view nodes and legacy snapshots defensively.
+  const text = useChat(s => selectAssistantText(s, messageId))
+  const isLatest = useChat(s => selectAssistantIsLatest(s, messageId))
+  const time = useChat(s => selectAssistantTime(s, messageId))
 
   const [failure, setFailure] = useState<string | null>(null)
-  const busy = useSyncExternalStore(subscribePlayer, () => pendingFor(messageId), () => false)
-  const isPlaying = useSyncExternalStore(subscribePlayer, () => playingFor(messageId), () => false)
+  const busy = useSyncExternalStore(subscribePlayer, () => pendingFor(messageId), () => pendingFor(messageId))
+  const isPlaying = useSyncExternalStore(subscribePlayer, () => playingFor(messageId), () => playingFor(messageId))
   const alive = useRef(true)
   const operation = useRef(0)
   useEffect(() => {
@@ -129,7 +79,13 @@ export function FishTtsActions(props: FishTtsActionProps): React.ReactElement | 
     void play(text, messageId).catch(
       (error: Error & { code?: string }) => {
         if (!alive.current || token !== operation.current) return
-        setFailure(error.code === 'voice-required' ? t('error.voiceRequired') : t('action.failed'))
+        setFailure(
+          error.code === 'voice-required'
+            ? t('error.voiceRequired')
+            : error.code === 'forbidden'
+              ? t('error.forbidden')
+              : t('action.failed'),
+        )
       },
     )
   }
@@ -140,6 +96,7 @@ export function FishTtsActions(props: FishTtsActionProps): React.ReactElement | 
         type="button"
         aria-label={isPlaying || busy ? t('action.stop') : t('action.speak.aria')}
         data-active={isPlaying || undefined}
+        data-action-ongoing={(isPlaying || busy) || undefined}
         title={failure ?? (isPlaying || busy ? t('action.stop') : t('action.speak'))}
         onClick={onSpeak}
         style={{

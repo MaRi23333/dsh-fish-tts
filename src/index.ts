@@ -23,11 +23,14 @@
  * file ($DSH_HOME/fish-tts/key.bin, created once, ACL-tightened on Windows).
  * The key never appears in any GET response, log line, or the repository.
  *
- * Threat model (local-only): every route rejects non-loopback peers
- * (remoteAddress must be 127.0.0.1 / ::1 / ::ffff:127.0.0.1) with 403, and
- * write routes additionally require application/json + same-origin/loopback
- * Origin. Proxy URLs with userinfo are refused at save time so credentials
- * can never be echoed by GET responses.
+ * Threat model (local-only): every route is registered with auth: 'required'
+ * and first requires the host owner principal (peer.principal.kind === 'owner')
+ * when the host supplies a peer; pre-0.4 hosts that pass no peer remain
+ * accepted. Every route then rejects non-loopback peers (remoteAddress must be
+ * 127.0.0.1 / ::1 / ::ffff:127.0.0.1) with 403, and write routes additionally
+ * require application/json + same-origin/loopback Origin. Proxy URLs with
+ * userinfo are refused at save time so credentials can never be echoed by GET
+ * responses.
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -59,6 +62,17 @@ import type { SpeakDelivery, SpeakSettings, SpeakSynthesisRequest } from './spea
 import type {} from '@deepseek-ai/dsh-host-webserver'
 
 export const name = 'fish-tts'
+
+/** DSH 0.4 web request peer as delivered to route handlers. */
+export interface FishTtsPeer {
+  readonly principal?: { readonly kind?: unknown } | null
+}
+
+/** DSH 0.4 WebRoute shape with the owner auth classification and peer arg. */
+type FishTtsWebRoute = Omit<Parameters<Context['webServer']['register']>[0], 'handler'> & {
+  auth: 'required'
+  handler: (req: IncomingMessage, res: ServerResponse, peer?: FishTtsPeer) => void | Promise<void>
+}
 
 export interface Config {
   /** Default TTS model; overridden by the saved settings file. */
@@ -687,6 +701,30 @@ function sendJson(res: ServerResponse, status: number, value: unknown): void {
   res.end(body)
 }
 
+/**
+ * Owner peer guard (DSH 0.4). Pre-0.4 hosts and direct 2-arg handler tests
+ * pass no peer and stay accepted; a supplied peer must carry
+ * `principal.kind === 'owner'`. Everything else fails closed with 403 before
+ * any method check, body read, settings read/write or synthesis.
+ */
+export function guardOwner(peer: unknown, res: ServerResponse): boolean {
+  if (peer === undefined) return true
+  let owner = false
+  try {
+    if (typeof peer === 'object' && peer !== null && !Array.isArray(peer)) {
+      const principal = (peer as { principal?: unknown }).principal
+      if (typeof principal === 'object' && principal !== null && !Array.isArray(principal)) {
+        owner = (principal as { kind?: unknown }).kind === 'owner'
+      }
+    }
+  } catch {
+    owner = false
+  }
+  if (owner) return true
+  sendJson(res, 403, { ok: false, error: 'forbidden', message: 'owner access required' })
+  return false
+}
+
 /** Audio content-type per format (opus → ogg container, pcm → l16). */
 const AUDIO_CONTENT_TYPES: Record<string, string> = {
   wav: 'audio/wav',
@@ -887,10 +925,14 @@ export function apply(ctx: Context, config: Config): void {
     if (web === undefined || mounted) return
     mounted = true
 
-    ctx.effect(() => web.register({
+    const registerRoute = (route: FishTtsWebRoute): (() => void) => web.register(route)
+
+    ctx.effect(() => registerRoute({
       kind: 'exact',
       path: '/fish-tts/synthesize',
-      handler: async (req, res) => {
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!guardOwner(peer, res)) return
         if (req.method !== 'POST') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
           return
@@ -959,10 +1001,12 @@ export function apply(ctx: Context, config: Config): void {
       },
     }), 'fish-tts: synthesize route')
 
-    ctx.effect(() => web.register({
+    ctx.effect(() => registerRoute({
       kind: 'exact',
       path: '/fish-tts/status',
-      handler: (req, res) => {
+      auth: 'required',
+      handler: (req, res, peer) => {
+        if (!guardOwner(peer, res)) return
         if (req.method !== 'GET') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
           return
@@ -972,10 +1016,12 @@ export function apply(ctx: Context, config: Config): void {
       },
     }), 'fish-tts: status route')
 
-    ctx.effect(() => web.register({
+    ctx.effect(() => registerRoute({
       kind: 'exact',
       path: '/fish-tts/config',
-      handler: async (req, res) => {
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!guardOwner(peer, res)) return
         if (!guardLoopback(req, res)) return
         if (req.method === 'GET') {
           sendJson(res, 200, { ok: true, ...store.summary(config) })
@@ -1016,10 +1062,12 @@ export function apply(ctx: Context, config: Config): void {
       },
     }), 'fish-tts: config route')
 
-    ctx.effect(() => web.register({
+    ctx.effect(() => registerRoute({
       kind: 'exact',
       path: '/fish-tts/models',
-      handler: async (req, res) => {
+      auth: 'required',
+      handler: async (req, res, peer) => {
+        if (!guardOwner(peer, res)) return
         if (req.method !== 'GET') {
           sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
           return
